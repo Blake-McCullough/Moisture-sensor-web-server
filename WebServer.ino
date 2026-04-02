@@ -153,6 +153,27 @@ void loadDevicesFromPrefs() {
   prefs.end();
 }
 
+void saveWiFiCredentials(String ssid, String pass) {
+  prefs.begin("wifiCreds", false);
+  prefs.putString("ssid", ssid);
+  prefs.putString("pass", pass);
+  prefs.end();
+  Serial.println("Saved WiFi credentials: " + ssid);
+}
+
+void loadWiFiCredentials() {
+  prefs.begin("wifiCreds", true);
+  staSSID = prefs.getString("ssid", "");
+  staPass = prefs.getString("pass", "");
+  prefs.end();
+  
+  if (staSSID != "") {
+    Serial.println("Loaded WiFi credentials: " + staSSID);
+  } else {
+    Serial.println("No WiFi credentials found");
+  }
+}
+
 // ===== DEVICE MANAGEMENT =====
 int getDeviceIndexByStringId(String id) {
   for (int i = 0; i < deviceCount; i++) {
@@ -228,16 +249,34 @@ void handleRoot() {
                 ".button{background:#4CAF50;color:#fff;padding:10px 15px;border:none;border-radius:5px;"
                 "cursor:pointer;text-decoration:none;display:inline-block;margin:5px;}"
                 "code{background:#333;padding:2px 5px;border-radius:3px;}"
+                ".status-online{color:#4CAF50;}"
+                ".status-offline{color:#ff6b6b;}"
                 "</style>"
                 "</head><body>";
   html += "<h1>Plant Monitor Dashboard</h1>";
   html += "<p>IP: " + ip + ":8080 | Devices: " + String(deviceCount) + "</p>";
   html += "<div><a href='/setup' class='button'>Configure WiFi</a>";
-  html += "<a href='/api/devices' class='button'>JSON API</a></div>";
+  html += "<a href='/api/devices' class='button'>JSON API</a>";
+  html += "<a href='/status' class='button'>System Status</a></div>";
+  
+  // Show WiFi status
+  if (WiFi.status() == WL_CONNECTED) {
+    html += "<div class='card'><strong>WiFi:</strong> Connected to <span class='status-online'>" + WiFi.SSID() + "</span> (IP: " + WiFi.localIP().toString() + ")</div>";
+  } else {
+    html += "<div class='card'><strong>WiFi:</strong> <span class='status-offline'>Not Connected</span> - Using AP mode only</div>";
+  }
   
   if (deviceCount == 0) {
     html += "<div class='card'><h3>No devices yet</h3>";
-    html += "<p>Send data: <code>curl \"http://" + ip + ":8080/data?id=1&value=2000&battery=3.8\"</code></p></div>";
+    html += "<p>Send data using:</p>";
+    html += "<code>curl \"http://" + ip + ":8080/data?id=1&value=2000&battery=3.8\"</code>";
+    html += "<p>Or use the test form:</p>";
+    html += "<form action='/data' method='GET'>";
+    html += "ID: <input name='id' value='1' size='10'> ";
+    html += "Value: <input name='value' value='2000' size='10'> ";
+    html += "Battery: <input name='battery' value='3.8' size='10'> ";
+    html += "<input type='submit' value='Send Test Data'>";
+    html += "</form></div>";
   }
   
   for (int i = 0; i < deviceCount; i++) {
@@ -260,32 +299,105 @@ void handleRoot() {
 }
 
 void handleSetupPage() {
-  String html = "<!DOCTYPE html><html><body style='background:#111;color:#eee;font-family:Arial;padding:20px;'>"
-                "<h1>WiFi Configuration</h1>"
-                "<form action='/save' method='POST'>"
-                "SSID: <input name='ssid' required><br>"
-                "Password: <input type='password' name='pass'><br>"
-                "<button type='submit'>Save & Reboot</button>"
-                "</form>"
-                "<p><a href='/'>Back</a></p>"
-                "</body></html>";
+  String html = "<!DOCTYPE html><html><head>"
+                "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+                "<style>"
+                "body{background:#111;color:#eee;font-family:Arial;padding:20px;}"
+                "input,button{padding:10px;margin:5px;border-radius:5px;}"
+                "input{background:#333;color:#fff;border:1px solid #555;width:200px;}"
+                "button{background:#4CAF50;color:#fff;border:none;cursor:pointer;}"
+                ".info{color:#888;font-size:12px;}"
+                "</style>"
+                "</head><body>";
+  html += "<h1>WiFi Configuration</h1>";
+  
+  // Show current WiFi status
+  if (staSSID != "") {
+    html += "<p>Current WiFi: <strong>" + staSSID + "</strong></p>";
+  }
+  
+  html += "<form action='/save' method='POST'>";
+  html += "SSID: <input name='ssid' value='" + staSSID + "' required><br>";
+  html += "Password: <input type='password' name='pass'><br>";
+  html += "<button type='submit'>Save & Reboot</button>";
+  html += "</form>";
+  
+  // Also show available networks
+  html += "<h2>Available Networks</h2>";
+  html += "<button onclick='scanNetworks()'>Scan WiFi</button>";
+  html += "<div id='networks'></div>";
+  html += "<script>";
+  html += "function scanNetworks() {";
+  html += "  fetch('/scan').then(response => response.json()).then(data => {";
+  html += "    let html = '<ul>';";
+  html += "    data.forEach(net => { html += '<li><a href=\"#\" onclick=\"document.getElementById(\\'ssid\\').value=\\'' + net + '\\';return false;\">' + net + '</a></li>'; });";
+  html += "    html += '</ul>';";
+  html += "    document.getElementById('networks').innerHTML = html;";
+  html += "  });";
+  html += "}";
+  html += "</script>";
+  
+  html += "<p><a href='/' style='color:#4CAF50;'>Back to Dashboard</a></p>";
+  html += "</body></html>";
   server.send(200, "text/html", html);
+}
+
+void handleScanWiFi() {
+  int n = WiFi.scanComplete();
+  if (n == -2) {
+    WiFi.scanNetworks(true);
+    server.send(200, "application/json", "[]");
+    return;
+  }
+  
+  if (n > 0) {
+    String json = "[";
+    for (int i = 0; i < n; ++i) {
+      if (i > 0) json += ",";
+      json += "\"" + WiFi.SSID(i) + "\"";
+    }
+    json += "]";
+    WiFi.scanDelete();
+    server.send(200, "application/json", json);
+  } else {
+    server.send(200, "application/json", "[]");
+  }
 }
 
 void handleSaveWiFi() {
   if (server.hasArg("ssid")) {
     String ssid = server.arg("ssid");
     String pass = server.arg("pass");
-
-    prefs.begin("wifiCreds", false);
-    prefs.putString("ssid", ssid);
-    prefs.putString("pass", pass);
-    prefs.end();
-
-    server.send(200, "text/html", "<html><body><h2>Saved! Rebooting...</h2></body></html>");
-    delay(1000);
+    
+    saveWiFiCredentials(ssid, pass);
+    
+    String html = "<!DOCTYPE html><html><body style='background:#111;color:#eee;text-align:center;padding:50px;'>";
+    html += "<h2>WiFi Credentials Saved!</h2>";
+    html += "<p>SSID: " + ssid + "</p>";
+    html += "<p>Rebooting in 3 seconds...</p>";
+    html += "<script>setTimeout(function(){ window.location.href = '/'; }, 3000);</script>";
+    html += "</body></html>";
+    server.send(200, "text/html", html);
+    
+    Serial.println("WiFi credentials saved. Rebooting...");
+    delay(3000);
     ESP.restart();
+  } else {
+    server.send(400, "text/plain", "Missing SSID");
   }
+}
+
+void handleStatus() {
+  String json = "{";
+  json += "\"status\":\"online\",";
+  json += "\"devices\":" + String(deviceCount) + ",";
+  json += "\"wifi_connected\":" + String(WiFi.status() == WL_CONNECTED ? "true" : "false") + ",";
+  json += "\"wifi_ssid\":\"" + WiFi.SSID() + "\",";
+  json += "\"local_ip\":\"" + WiFi.localIP().toString() + "\",";
+  json += "\"ap_ip\":\"" + WiFi.softAPIP().toString() + "\",";
+  json += "\"uptime\":" + String(millis() / 1000);
+  json += "}";
+  server.send(200, "application/json", json);
 }
 
 void handleAllData() {
@@ -300,14 +412,8 @@ void handleAllData() {
   server.send(200, "application/json", json);
 }
 
-void handleStatus() {
-  String json = "{\"status\":\"online\",\"devices\":" + String(deviceCount) + 
-                ",\"uptime\":" + String(millis() / 1000) + "}";
-  server.send(200, "application/json", json);
-}
-
 void handleNotFound() {
-  server.send(404, "text/plain", "Not found");
+  server.send(404, "text/plain", "Not found. Available endpoints: /, /data, /api/devices, /status, /setup, /scan");
 }
 
 void setupWebServer() {
@@ -316,8 +422,9 @@ void setupWebServer() {
   server.on("/", HTTP_GET, handleRoot);
   server.on("/setup", HTTP_GET, handleSetupPage);
   server.on("/save", HTTP_POST, handleSaveWiFi);
+  server.on("/scan", HTTP_GET, handleScanWiFi);
   server.on("/api/devices", HTTP_GET, handleAllData);
-  server.on("/api/status", HTTP_GET, handleStatus);
+  server.on("/status", HTTP_GET, handleStatus);
   server.onNotFound(handleNotFound);
   server.begin();
   Serial.println("Web server started on port 8080");
@@ -333,15 +440,13 @@ void setup() {
   Serial.println("========================================");
   
   loadDevicesFromPrefs();
+  loadWiFiCredentials();
   
-  prefs.begin("wifiCreds", true);
-  staSSID = prefs.getString("ssid", "");
-  staPass = prefs.getString("pass", "");
-  prefs.end();
-  
+  // Start AP mode
   WiFi.softAP(apSSID, apPass);
   Serial.println("AP Mode: " + String(apSSID) + " IP: " + WiFi.softAPIP().toString());
   
+  // Try to connect to WiFi if credentials exist
   if (staSSID != "") {
     WiFi.mode(WIFI_AP_STA);
     WiFi.begin(staSSID.c_str(), staPass.c_str());
@@ -357,15 +462,20 @@ void setup() {
       Serial.println("\nWiFi Connected!");
       Serial.println("  IP: " + WiFi.localIP().toString());
       configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
+      // This just means we dont have to do setup twice.
+      homeSpan.setWifiCredentials(staSSID.c_str(), staPass.c_str());
     } else {
-      Serial.println("\nWiFi connection failed - using AP only mode");
+      Serial.println("\nWiFi connection failed - using AP mode only");
     }
+  } else {
+    Serial.println("No WiFi credentials - using AP mode only");
   }
-  
-  // Initialize HomeSpan as a BRIDGE (this makes it show up as a bridge in HomeKit)
+
+    // Initialize HomeSpan as Bridge
   homeSpan.begin(Category::Bridges, "Plant Monitor Bridge");
   
-  // Create child accessories for all devices
+  
+  // Create HomeKit accessories for all devices
   Serial.println("\nCreating HomeKit accessories...");
   for (int i = 0; i < deviceCount; i++) {
     Device d = devices[i];
@@ -374,6 +484,7 @@ void setup() {
     Serial.println("  Created accessory for device " + d.id);
   }
   
+
   setupWebServer();
   
   delay(1000);
@@ -387,7 +498,7 @@ void setup() {
     Serial.println("Also available: http://" + WiFi.localIP().toString() + ":8080");
   }
   Serial.println("HomeKit Bridge Code: 466-37-726");
-  Serial.println("Add this bridge to Apple Home, then plant sensors will appear");
+  Serial.println("To configure WiFi: http://" + WiFi.softAPIP().toString() + ":8080/setup");
   Serial.println("========================================\n");
 }
 
