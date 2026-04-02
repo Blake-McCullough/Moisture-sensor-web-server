@@ -448,6 +448,8 @@ void setup() {
   
   // Try to connect to WiFi if credentials exist
   if (staSSID != "") {
+     // This just means we dont have to do setup twice.
+      homeSpan.setWifiCredentials(staSSID.c_str(), staPass.c_str());
     WiFi.mode(WIFI_AP_STA);
     WiFi.begin(staSSID.c_str(), staPass.c_str());
     Serial.print("Connecting to WiFi: " + staSSID);
@@ -462,8 +464,7 @@ void setup() {
       Serial.println("\nWiFi Connected!");
       Serial.println("  IP: " + WiFi.localIP().toString());
       configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
-      // This just means we dont have to do setup twice.
-      homeSpan.setWifiCredentials(staSSID.c_str(), staPass.c_str());
+     
     } else {
       Serial.println("\nWiFi connection failed - using AP mode only");
     }
@@ -508,7 +509,7 @@ void loop() {
     Serial.println("Rebooting to add new device to HomeKit...");
     delay(100);
     ESP.restart();
-  }
+  }  
   
   server.handleClient();
   homeSpan.poll();
