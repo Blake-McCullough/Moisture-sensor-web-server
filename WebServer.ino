@@ -44,6 +44,7 @@ bool wifiConnected = false;
 bool needReboot = false;
 unsigned long rebootTime = 0;
 bool systemReady = false;
+bool initialLoad = true;
 
 // Forward declaration
 class PlantAccessory;
@@ -108,103 +109,62 @@ String getTimeString() {
 }
 
 // ===== PERSISTENCE =====
-void saveDeviceToPrefs(Device* dev) {
+void saveAllDevices() {
   prefs.begin("devices", false);
-  // Use the actual device ID as the key
-  String key = "dev_" + dev->id;
-  String value = dev->lastReading.time + "|" + 
-                 String(dev->lastReading.rawValue) + "|" +
-                 String(dev->lastReading.percent) + "|" +
-                 String(dev->lastReading.battery, 2) + "|" +
-                 String(dev->lastReading.batteryPercent, 1);
-  prefs.putString(key.c_str(), value);
+  
+  // Clear all existing device entries
+  prefs.clear();
+  
+  // Save device count
+  prefs.putInt("count", deviceCount);
+  
+  // Save each device
+  for (int i = 0; i < deviceCount; i++) {
+    String key = "dev_" + String(i);
+    String value = devices[i].id + "|" +
+                   devices[i].lastReading.time + "|" + 
+                   String(devices[i].lastReading.rawValue) + "|" +
+                   String(devices[i].lastReading.percent) + "|" +
+                   String(devices[i].lastReading.battery, 2) + "|" +
+                   String(devices[i].lastReading.batteryPercent, 1);
+    prefs.putString(key.c_str(), value);
+    Serial.println("  Saved device " + devices[i].id + " to slot " + String(i));
+  }
+  
   prefs.end();
-  Serial.println("  Saved device " + dev->id);
 }
 
 void loadDevicesFromPrefs() {
   prefs.begin("devices", true);
-  deviceCount = 0;
   
-  // We need to try to load devices by storing a separate list of IDs
-  // For now, we'll check a few known possible device IDs
-  // Better approach: store a separate "device_list" key with all IDs
+  // Load device count
+  deviceCount = prefs.getInt("count", 0);
+  Serial.println("Found " + String(deviceCount) + " devices in preferences");
   
-  // Check if we have a device list
-  if (prefs.isKey("device_list")) {
-    String deviceList = prefs.getString("device_list", "");
-    if (deviceList != "") {
-      // Parse comma-separated list of device IDs
-      int start = 0;
-      int end = deviceList.indexOf(',');
-      while (end > 0) {
-        String deviceId = deviceList.substring(start, end);
-        if (deviceId.length() > 0) {
-          String key = "dev_" + deviceId;
-          String val = prefs.getString(key.c_str(), "");
-          if (val != "") {
-            int sep1 = val.indexOf('|');
-            int sep2 = val.indexOf('|', sep1 + 1);
-            int sep3 = val.indexOf('|', sep2 + 1);
-            int sep4 = val.indexOf('|', sep3 + 1);
-            
-            if (sep1 > 0 && sep2 > sep1 && sep3 > sep2) {
-              devices[deviceCount].id = deviceId;
-              devices[deviceCount].lastReading.time = val.substring(0, sep1);
-              devices[deviceCount].lastReading.rawValue = val.substring(sep1 + 1, sep2).toInt();
-              devices[deviceCount].lastReading.percent = val.substring(sep2 + 1, sep3).toInt();
-              devices[deviceCount].lastReading.battery = val.substring(sep3 + 1, sep4).toFloat();
-              devices[deviceCount].lastReading.batteryPercent = val.substring(sep4 + 1).toFloat();
-              deviceCount++;
-              Serial.println("  Loaded device: " + deviceId);
-            }
-          }
-        }
-        start = end + 1;
-        end = deviceList.indexOf(',', start);
-        if (end == -1) {
-          // Last item
-          deviceId = deviceList.substring(start);
-          if (deviceId.length() > 0) {
-            String key = "dev_" + deviceId;
-            String val = prefs.getString(key.c_str(), "");
-            if (val != "") {
-              int sep1 = val.indexOf('|');
-              int sep2 = val.indexOf('|', sep1 + 1);
-              int sep3 = val.indexOf('|', sep2 + 1);
-              int sep4 = val.indexOf('|', sep3 + 1);
-              
-              if (sep1 > 0 && sep2 > sep1 && sep3 > sep2) {
-                devices[deviceCount].id = deviceId;
-                devices[deviceCount].lastReading.time = val.substring(0, sep1);
-                devices[deviceCount].lastReading.rawValue = val.substring(sep1 + 1, sep2).toInt();
-                devices[deviceCount].lastReading.percent = val.substring(sep2 + 1, sep3).toInt();
-                devices[deviceCount].lastReading.battery = val.substring(sep3 + 1, sep4).toFloat();
-                devices[deviceCount].lastReading.batteryPercent = val.substring(sep4 + 1).toFloat();
-                deviceCount++;
-                Serial.println("  Loaded device: " + deviceId);
-              }
-            }
-          }
-          break;
-        }
+  // Load each device
+  for (int i = 0; i < deviceCount && i < 10; i++) {
+    String key = "dev_" + String(i);
+    String val = prefs.getString(key.c_str(), "");
+    
+    if (val != "") {
+      int sep1 = val.indexOf('|');
+      int sep2 = val.indexOf('|', sep1 + 1);
+      int sep3 = val.indexOf('|', sep2 + 1);
+      int sep4 = val.indexOf('|', sep3 + 1);
+      int sep5 = val.indexOf('|', sep4 + 1);
+      
+      if (sep1 > 0 && sep2 > sep1 && sep3 > sep2 && sep4 > sep3) {
+        devices[i].id = val.substring(0, sep1);
+        devices[i].lastReading.time = val.substring(sep1 + 1, sep2);
+        devices[i].lastReading.rawValue = val.substring(sep2 + 1, sep3).toInt();
+        devices[i].lastReading.percent = val.substring(sep3 + 1, sep4).toInt();
+        devices[i].lastReading.battery = val.substring(sep4 + 1, sep5).toFloat();
+        devices[i].lastReading.batteryPercent = val.substring(sep5 + 1).toFloat();
+        Serial.println("  Loaded device " + devices[i].id + " from slot " + String(i));
       }
     }
   }
   
-  prefs.end();
-  Serial.println("Total loaded: " + String(deviceCount) + " devices");
-}
-
-void updateDeviceList() {
-  // Save the list of all device IDs
-  prefs.begin("devices", false);
-  String deviceList = "";
-  for (int i = 0; i < deviceCount; i++) {
-    if (i > 0) deviceList += ",";
-    deviceList += devices[i].id;
-  }
-  prefs.putString("device_list", deviceList);
   prefs.end();
 }
 
@@ -224,13 +184,17 @@ Device* getDevice(String id) {
     devices[deviceCount].id = id;
     devices[deviceCount].lastReading = {"Never", 0, 0, 0.0, 0.0};
     deviceCount++;
-    updateDeviceList();  // Update the device list
     Serial.println("  NEW DEVICE ADDED: " + id);
     
-    if (systemReady) {
+    // Save immediately
+    saveAllDevices();
+    
+    if (systemReady && !initialLoad) {
       Serial.println("  Rebooting to add to HomeKit...");
       needReboot = true;
       rebootTime = millis() + 2000;
+    } else {
+      Serial.println("  Will be available after next reboot");
     }
     return &devices[deviceCount - 1];
   }
@@ -276,9 +240,9 @@ void handleData() {
   Device* dev = getDevice(id);
   if (dev != NULL) {
     dev->lastReading = { getTimeString(), rawValue, percent, batteryVolts, batteryPercent };
-    saveDeviceToPrefs(dev);
+    saveAllDevices();
     
-    if (!needReboot) {
+    if (!needReboot && !initialLoad) {
       PlantAccessory* hk = getHomekitDevice(dev->id, percent, batteryVolts, batteryPercent);
       if(hk != NULL) {
         hk->update(percent, batteryVolts, batteryPercent);
@@ -350,10 +314,10 @@ void handleRoot() {
     html += "<p>" + moistureStatus + "</p>";
     html += "<table width='100%' style='margin-top:10px'>";
     html += "<tr><td>Raw Value:</td><td><strong>" + String(d.lastReading.rawValue) + "</strong></td></tr>";
-    html += "tr><td>Battery:</td><td class='" + battClass + "'><strong>" + 
+    html += "<tr><td>Battery:</td><td class='" + battClass + "'><strong>" + 
             String(d.lastReading.battery, 2) + "V</strong> (" + String(d.lastReading.batteryPercent, 0) + "%)</td></tr>";
     html += "<tr><td>Last Update:</td><td>" + d.lastReading.time + "</td></tr>";
-    html += "</table>";
+    html += "<table>";
     html += "</div>";
   }
   
@@ -472,6 +436,8 @@ void setup() {
   Serial.println("ESP32 Plant Monitor Starting...");
   Serial.println("========================================");
   
+  initialLoad = true;
+  
   // Load saved devices
   loadDevicesFromPrefs();
   
@@ -526,6 +492,7 @@ void setup() {
   // Mark system as ready
   delay(2000);
   systemReady = true;
+  initialLoad = false;
   
   Serial.println("\nSYSTEM READY!");
   Serial.println("Web Dashboard: http://" + WiFi.softAPIP().toString() + ":8080");
